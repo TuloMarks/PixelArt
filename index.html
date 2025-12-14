@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Generative Pixel Tool</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.6.0/p5.min.js"></script>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #111; }
+        /* Custom scrollbar for controls */
+        ::-webkit-scrollbar { width: 8px; }
+        ::-webkit-scrollbar-thumb { background: #444; border-radius: 4px; }
+    </style>
+</head>
+<body class="flex h-screen text-gray-200 font-sans">
+
+    <div class="w-80 bg-gray-900 border-r border-gray-700 flex flex-col shadow-xl z-10 relative">
+        <div class="p-6 border-b border-gray-800">
+            <h1 class="text-2xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-purple-500">
+                Pixel Remapper
+            </h1>
+            <p class="text-xs text-gray-500 mt-1">Generative Design Tool</p>
+        </div>
+
+        <div class="flex-1 overflow-y-auto p-6 space-y-8">
+            
+            <div class="space-y-3">
+                <label class="text-sm font-medium text-gray-400 uppercase tracking-wider">Source Image</label>
+                <div class="grid grid-cols-5 gap-2" id="image-grid">
+                    </div>
+            </div>
+
+            <div class="space-y-3">
+                <label class="text-sm font-medium text-gray-400 uppercase tracking-wider">Draw Mode</label>
+                <select id="modeSelect" class="w-full bg-gray-800 border border-gray-700 rounded p-2 text-sm focus:border-blue-500 outline-none">
+                    <option value="1">Mode 1: Directional Lines</option>
+                    <option value="2">Mode 2: Halftone Dots</option>
+                    <option value="3">Mode 3: ASCII/Text</option>
+                    <option value="4">Mode 4: Rect Blocks</option>
+                </select>
+            </div>
+
+            <div class="space-y-4">
+                <label class="text-sm font-medium text-gray-400 uppercase tracking-wider">Parameters</label>
+                
+                <div>
+                    <div class="flex justify-between text-xs mb-1">
+                        <span>Grid Density (Step)</span>
+                        <span id="densityVal">10px</span>
+                    </div>
+                    <input type="range" id="stepSlider" min="4" max="40" value="10" class="w-full h-2 bg-gray-700 rounded-lg appearance-none cursor-pointer">
+                </div>
+
+                <div>
+                    <div class="flex justify-between text-xs mb-1">
+                        <span>Mouse Influence</span>
+                        <span id="mouseVal">1.0</span>
+                    </div>
+                    <input type="range" id="mouseSlider" min="0" max="5" step="0.1" value="1" class="w-full h-2 bg-gray-700 rounded-lg appearance-none cursor-pointer">
+                </div>
+            </div>
+
+             <div class="pt-4 border-t border-gray-800">
+                <button onclick="saveCanvas('generative-design', 'png')" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 rounded transition-all shadow-lg hover:shadow-blue-500/20">
+                    Export PNG
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <div id="canvas-container" class="flex-1 bg-gray-950 flex items-center justify-center overflow-hidden relative">
+        <div class="absolute top-4 right-4 text-gray-600 text-xs pointer-events-none">
+            Move mouse to interact
+        </div>
+    </div>
+
+    <script>
+        // --- CONFIGURATION ---
+        let images = [];
+        let currentImgIndex = 0;
+        let loadedImages = {}; 
+        const totalImages = 10;
+        
+        // p5.js Global Variables
+        let stepSize = 10;
+        let drawMode = 1;
+        let mouseFactor = 1;
+
+        // UI References
+        const stepSlider = document.getElementById('stepSlider');
+        const mouseSlider = document.getElementById('mouseSlider');
+        const modeSelect = document.getElementById('modeSelect');
+
+        // --- P5.JS FUNCTIONS ---
+
+        function preload() {
+            // Attempt to load images 1.png through 10.png
+            for (let i = 1; i <= totalImages; i++) {
+                // We use a callback to handle errors (e.g., if you don't have the files yet)
+                loadImage(`assets/${i}.png`, 
+                    (img) => { loadedImages[i-1] = img; },
+                    (err) => { 
+                        // Fallback if local file missing: Create a placeholder noise image
+                        let placeholder = createImage(600, 600);
+                        placeholder.loadPixels();
+                        for (let x = 0; x < placeholder.width; x++) {
+                            for (let y = 0; y < placeholder.height; y++) {
+                                let c = (x+y)%255; // Simple gradient pattern
+                                placeholder.set(x, y, color(c, c/2, 255-c));
+                            }
+                        }
+                        placeholder.updatePixels();
+                        loadedImages[i-1] = placeholder;
+                    }
+                );
+            }
+        }
+
+        function setup() {
+            // Create canvas and attach to the specific div
+            let container = document.getElementById('canvas-container');
+            let c = createCanvas(container.clientWidth, container.clientHeight);
+            c.parent('canvas-container');
+            
+            // UI Event Listeners
+            stepSlider.addEventListener('input', (e) => {
+                stepSize = parseInt(e.target.value);
+                document.getElementById('densityVal').innerText = stepSize + "px";
+            });
+            mouseSlider.addEventListener('input', (e) => {
+                mouseFactor = parseFloat(e.target.value);
+                document.getElementById('mouseVal').innerText = mouseFactor;
+            });
+            modeSelect.addEventListener('change', (e) => {
+                drawMode = parseInt(e.target.value);
+            });
+
+            // Generate Image Selector Buttons
+            const grid = document.getElementById('image-grid');
+            for(let i=0; i<totalImages; i++){
+                let btn = document.createElement('button');
+                btn.innerText = i + 1;
+                btn.className = `h-8 w-8 rounded text-xs font-bold transition-colors ${i === 0 ? 'bg-blue-600 text-white' : 'bg-gray-800 text-gray-400 hover:bg-gray-700'}`;
+                btn.onclick = () => selectImage(i, btn);
+                grid.appendChild(btn);
+            }
+        }
+
+        function draw() {
+            background(10, 10, 15); // Dark background
+
+            let img = loadedImages[currentImgIndex];
+            if (!img) return; // Wait until loaded
+
+            // IMPORTANT: Optimization
+            // We resize the source image to be smaller if it's huge, 
+            // or we just map our grid to the image coordinates.
+            // Here we iterate the CANVAS, mapping to the IMAGE.
+            
+            img.loadPixels(); // Load pixels once per frame
+            
+            // Center the drawing
+            let drawWidth = width;
+            let drawHeight = height;
+            
+            // Maintain aspect ratio logic could go here, but for now we fill screen or use fixed steps
+            
+            for (let x = 0; x < width; x += stepSize) {
+                for (let y = 0; y < height; y += stepSize) {
+                    
+                    // Map canvas coordinates (x,y) to image coordinates (imgX, imgY)
+                    // This allows the design to fill the screen even if the image is small
+                    let imgX = Math.floor(map(x, 0, width, 0, img.width));
+                    let imgY = Math.floor(map(y, 0, height, 0, img.height));
+
+                    // Get color from the image pixel array (Faster than img.get())
+                    // Pixel array is flat: [r, g, b, a, r, g, b, a...]
+                    let index = (imgX + imgY * img.width) * 4;
+                    let r = img.pixels[index];
+                    let g = img.pixels[index + 1];
+                    let b = img.pixels[index + 2];
+                    
+                    // Calculate Brightness/Grayscale (standard luminance formula)
+                    let gray = r * 0.222 + g * 0.707 + b * 0.071;
+
+                    // Execute the Draw Mode
+                    push();
+                    translate(x, y);
+                    renderModule(gray, stepSize, r, g, b);
+                    pop();
+                }
+            }
+        }
+
+        function renderModule(gray, size, r, g, b) {
+            // Common variables based on mouse
+            let mX = map(mouseX, 0, width, 0.5, 2) * mouseFactor;
+            
+            switch (drawMode) {
+                case 1: // LINE DRAWING (Your Request)
+                    let strokeW = map(gray, 0, 255, size, 0.5);
+                    let len = map(gray, 0, 255, size * 1.5, 0);
+                    stroke(r, g, b); // Use original color
+                    strokeWeight(strokeW * mX * 0.5);
+                    // Rotate based on brightness for dynamic flow
+                    rotate(radians(gray)); 
+                    line(0, 0, len, len);
+                    break;
+
+                case 2: // HALFTONE DOTS
+                    noStroke();
+                    fill(r, g, b);
+                    // Darker = Larger circle, Lighter = Smaller
+                    let rad = map(gray, 0, 255, size * 1.2, 2); 
+                    ellipse(size/2, size/2, rad * mX);
+                    break;
+
+                case 3: // ASCII / TEXT
+                    noStroke();
+                    fill(r, g, b);
+                    textAlign(CENTER, CENTER);
+                    textSize(size * mX);
+                    let chars = " .:-=+*#%@";
+                    let charIndex = floor(map(gray, 0, 255, chars.length -1, 0));
+                    text(chars[charIndex], size/2, size/2);
+                    break;
+                
+                case 4: // RECTANGLE ROTATION
+                    rectMode(CENTER);
+                    noFill();
+                    stroke(r, g, b);
+                    strokeWeight(1);
+                    let angle = map(gray, 0, 255, 0, PI);
+                    rotate(angle * mX);
+                    rect(0, 0, size * 0.8, size * 0.8);
+                    break;
+            }
+        }
+
+        function selectImage(index, btnElement) {
+            currentImgIndex = index;
+            // UI Update
+            let buttons = document.getElementById('image-grid').children;
+            for(let btn of buttons) {
+                btn.className = 'h-8 w-8 rounded text-xs font-bold transition-colors bg-gray-800 text-gray-400 hover:bg-gray-700';
+            }
+            btnElement.className = 'h-8 w-8 rounded text-xs font-bold transition-colors bg-blue-600 text-white';
+        }
+
+        function windowResized() {
+            let container = document.getElementById('canvas-container');
+            resizeCanvas(container.clientWidth, container.clientHeight);
+        }
+
+    </script>
+</body>
+</html>
